@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MQNN Frontend OS — 总览中枢</title>
+  <link rel="stylesheet" href="css/os.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <div class="content" id="app"></div>
+    </div>
+  </div>
+  <script src="js/protocol.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/nav.js"></script>
+  <script>
+    mountNav("index.html");
+    document.getElementById("pageTitle").textContent = "总览中枢";
+    MQNN.subscribe((s) => {
+      document.getElementById("app").innerHTML = Render.overview(s.canonical);
+    });
+  </script>
+</body>
+</html>

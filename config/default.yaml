@@ -1,0 +1,95 @@
+obs_dim: 32
+latent_dim: 32
+action_dim: 4
+backend: auto
+world_model:
+  kl_beta: 0.8
+  lr: 0.001
+  ema_tau: 0.005
+l5:
+  max_risk: 0.85
+  identity_drift_threshold: 0.15
+  allow_logit_shape: false
+max_steps: 100000
+snapshot_interval: 20
+drift_similarity_threshold: 0.82
+reward_weights:
+  task: 1.0
+  consistency: 0.1
+  exploration: 0.05
+  epistemic: 0.15
+websocket_interval_ms: 50
+api_host: "0.0.0.0"
+api_port: 8765
+train:
+  steps: 1000
+  eval_every: 100
+  batch_credit_every: 16
+  max_rollbacks: 80
+  episode_max_steps: 200
+  # numpy: fast harness/tests (not full RSSM). torch: production train loop.
+  harness_backend: numpy
+  cf_max_alts: 1
+credit:
+  cf_max_alts: 3
+  gamma: 0.95
+  lambda: 0.92
+  lr: 0.12
+  cf_weight: 0.08
+planner:
+  use_mcts: false
+  mcts_simulations: 8
+convergence:
+  # semantic: core synthesis + L5 substitution gate (key name legacy: core_veto_l5)
+  execution_authority: core_veto_l5
+  architecture_frozen: true
+  governance:
+    v21_unlock_substitution_rate_max: 0.10
+    l5_tune_substitution_rate_min: 0.15
+  arbiter:
+    enabled: true
+    weights:
+      run: {planner: 1.0, policy: 0.0}
+      train: {planner: 0.55, policy: 0.45}
+      explore: {planner: 0.25, policy: 0.75}
+  budget:
+    max_mcts_simulations: 0
+    mcts_sim_budget_per_step: 16
+    max_train_steps: 0
+    max_evolver_mutations: 20
+  collapse:
+    block_train_on_collapse: true
+    exploration_scale_on_collapse: 0.3
+    recovery_steps: 8
+  semantic:
+    enabled: true
+    enable_goal_signal: true
+    source_mix:
+      planner: 0.35
+      policy: 0.35
+      goal: 0.2
+      mcts: 0.1
+  cognitive_core:
+    enabled: true
+    proposal_weights:
+      planner: 0.25
+      policy: 0.25
+      semantic: 0.25
+      mcts: 0.1
+      goal: 0.15
+scorecard:
+  completion_score: 70
+  convergence_score: 78
+  architecture_status: ARCHITECTURE_FROZEN
+  architecture_phase: CONTROL_PLATEAU
+reward_weights_bounds:
+  min: 0.0
+  max: 5.0
+evolver:
+  enable_in_train: false
+  drop_threshold: 0.35
+ui:
+  canonical: html_dashboard
+  html_path: frontend/dashboard/index.html
+  react_path: frontend/src
+  react_status: experimental

@@ -1,0 +1,15 @@
+﻿"""MQNN v0.7+ global stability parameters."""
+
+
+class StabilityConfig:
+    EMA_TAU = 0.90
+    CREDIT_CLIP = 5.0
+    RISK_INERTIA = 0.85
+    BASELINE_ALPHA = 0.95
+    STABILITY_WEIGHT = 0.4
+    IDENTITY_DRIFT_THRESHOLD = 0.75
+    EVOLVER_EMA = 0.90
+    EVOLVER_MUTATION = 0.05
+    BLOCK_RISK_THRESHOLD = 0.9
+    CREDIT_TD_WEIGHT = 0.7
+    CREDIT_CF_WEIGHT = 0.3

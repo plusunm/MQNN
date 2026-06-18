@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>推理与提案 — MQNN Frontend OS</title>
+  <link rel="stylesheet" href="../css/os.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <div class="main">
+      <header class="topbar" id="topbar"></header>
+      <div class="content" id="app"></div>
+    </div>
+  </div>
+  <script src="../js/protocol.js"></script>
+  <script src="../js/render.js"></script>
+  <script src="../js/nav.js"></script>
+  <script src="../js/page.js"></script>
+  <script>bootPage("proposals.html", "推理与提案", (s) => Render.proposals(s.canonical));</script>
+</body>
+</html>

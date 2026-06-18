@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <title>MQNN Agent OS v1 — 控制塔</title>
+  <style>
+    :root { --bg:#0f1419; --panel:#1a2332; --accent:#3b82f6; --text:#e2e8f0; --muted:#94a3b8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:12px 16px; border-bottom:1px solid #2d3748; display:flex; align-items:center; gap:12px; }
+    header h1 { font-size:18px; }
+    .dot { width:8px; height:8px; border-radius:50%; }
+    .ok { background:#22c55e; } .bad { background:#ef4444; }
+    .grid { display:grid; gap:12px; padding:16px; grid-template-columns:280px 1fr 320px; }
+    .panel { background:var(--panel); border-radius:10px; padding:14px; border:1px solid #2d3748; }
+    h2 { font-size:12px; color:var(--muted); margin-bottom:10px; letter-spacing:.06em; }
+    .metric { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #2d3748; font-size:13px; }
+    .metric b { color:#93c5fd; }
+    button { background:var(--accent); color:#fff; border:none; padding:8px 12px; border-radius:6px; cursor:pointer; margin:4px 4px 4px 0; font-size:12px; }
+    button.sec { background:#334155; } button.dng { background:#dc2626; }
+    canvas { width:100%; height:160px; background:#0b1220; border-radius:8px; display:block; }
+    .trace { font-size:11px; padding:4px 0; border-bottom:1px dashed #334155; max-height:200px; overflow:auto; }
+    .mode { margin-left:auto; font-weight:600; }
+    .chart-label { font-size:11px; color:var(--muted); margin:8px 0 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>MQNN Agent OS v1</h1>
+    <span id="wsDot" class="dot bad"></span>
+    <span id="wsText" style="font-size:12px;color:#94a3b8">连接中…</span>
+    <span id="modeTag" class="mode" style="color:#22c55e">运行</span>
+  </header>
+  <div class="grid">
+    <div class="panel">
+      <h2>状态面板</h2>
+      <div class="metric"><span>步数</span><b id="mStep">0</b></div>
+      <div class="metric"><span>即时奖励</span><b id="mReward">0</b></div>
+      <div class="metric"><span>累计奖励</span><b id="mTotal">0</b></div>
+      <div class="metric"><span>不确定性</span><b id="mUnc">0</b></div>
+      <div class="metric"><span>漂移度</span><b id="mDrift">0</b></div>
+      <div class="metric"><span>策略熵</span><b id="mEnt">0</b></div>
+      <div class="metric"><span>回滚次数</span><b id="mRoll">0</b></div>
+      <div class="metric"><span>违规次数</span><b id="mViol">0</b></div>
+      <h2 style="margin-top:14px">控制塔</h2>
+      <button onclick="api('/start')">启动</button>
+      <button class="sec" onclick="api('/pause')">暂停</button>
+      <button class="sec" onclick="api('/resume')">继续</button>
+      <button class="sec" onclick="api('/reset')">重置环境</button>
+      <button class="dng" onclick="api('/rollback')">回滚快照</button><br>
+      <button onclick="api('/set_mode',{mode:'run'})">运行模式</button>
+      <button onclick="api('/set_mode',{mode:'train'})">训练模式</button>
+      <button onclick="api('/set_mode',{mode:'explore'})">探索模式</button>
+      <h2 style="margin-top:14px">奖励权重</h2>
+      <div class="metric"><span>任务</span><input id="rwTask" type="number" step="0.05" value="1" style="width:64px"></div>
+      <div class="metric"><span>一致性</span><input id="rwCons" type="number" step="0.05" value="0.1" style="width:64px"></div>
+      <div class="metric"><span>探索</span><input id="rwExpl" type="number" step="0.05" value="0.05" style="width:64px"></div>
+      <div class="metric"><span>认知</span><input id="rwEpi" type="number" step="0.05" value="0.15" style="width:64px"></div>
+      <button class="sec" onclick="setRewardWeights()">应用权重</button>
+    </div>
+    <div class="panel">
+      <div class="chart-label">奖励曲线</div>
+      <canvas id="cReward" width="600" height="160"></canvas>
+      <div class="chart-label">世界模型损失曲线</div>
+      <canvas id="cLoss" width="600" height="160"></canvas>
+      <div class="chart-label">策略熵曲线</div>
+      <canvas id="cEnt" width="600" height="160"></canvas>
+      <h2 style="margin-top:10px">潜空间（二维 PCA）</h2>
+      <canvas id="cLatent" width="600" height="160"></canvas>
+    </div>
+    <div class="panel">
+      <h2>记忆图谱</h2>
+      <canvas id="cMem" width="400" height="160"></canvas>
+      <h2 style="margin-top:10px">规划器轨迹</h2>
+      <div id="trace" class="trace"></div>
+    </div>
+  </div>
+  <script>
+    // 若直接双击 HTML（file://），回退到本机后端地址
+    const API = (location.protocol.startsWith("http") ? location.origin : "http://127.0.0.1:8765");
+    const WS_URL = API.replace(/^http/, "ws") + "/ws";
+    const ACTION_ZH = { idle:'待机', explore:'探索', exploit:'利用', reflect:'反思', probe:'探测' };
+    const SOURCE_ZH = { imagination:'想象推演', heuristic:'启发式', rollout:'滚动推演' };
+    const MODE_ZH = { run:'运行', train:'训练', explore:'探索' };
+    const MODE_COLOR = { run:'#22c55e', train:'#eab308', explore:'#f97316' };
+
+    async function api(path, body) {
+      await fetch(API + path, { method:'POST', headers: body?{'Content-Type':'application/json'}:{}, body: body?JSON.stringify(body):undefined });
+    }
+    async function setRewardWeights() {
+      const weights = {
+        task: parseFloat(document.getElementById('rwTask').value||'1'),
+        consistency: parseFloat(document.getElementById('rwCons').value||'0.1'),
+        exploration: parseFloat(document.getElementById('rwExpl').value||'0.05'),
+        epistemic: parseFloat(document.getElementById('rwEpi').value||'0.15'),
+      };
+      await api('/set_reward_weights', weights);
+    }
+    function zhAction(a) { return ACTION_ZH[a] || a; }
+    function zhSource(s) { return SOURCE_ZH[s] || s; }
+    function zhMode(m) { return MODE_ZH[(m||'run').toLowerCase()] || m; }
+
+    function drawLine(id, data, color) {
+      const c = document.getElementById(id), ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.fillStyle = '#0b1220'; ctx.fillRect(0,0,w,h);
+      if (!data || !data.length) return;
+      const min = Math.min(...data), max = Math.max(...data);
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath();
+      data.forEach((v,i) => {
+        const x = (i/(data.length-1||1))*(w-20)+10;
+        const y = h-10 - ((v-min)/(max-min+1e-6))*(h-20);
+        i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+      });
+      ctx.stroke();
+    }
+    function drawLatent(pts) {
+      const c = document.getElementById('cLatent'), ctx = c.getContext('2d');
+      ctx.fillStyle='#0b1220'; ctx.fillRect(0,0,c.width,c.height);
+      if (!pts||!pts.length) return;
+      const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+      const minX=Math.min(...xs), maxX=Math.max(...xs), minY=Math.min(...ys), maxY=Math.max(...ys);
+      const sx=v=>10+((v-minX)/(maxX-minX+1e-6))*(c.width-20);
+      const sy=v=>c.height-10-((v-minY)/(maxY-minY+1e-6))*(c.height-20);
+      ctx.strokeStyle='#3b82f6'; ctx.beginPath();
+      pts.forEach((p, i) => {
+        if (i) ctx.lineTo(sx(p[0]), sy(p[1]));
+        else ctx.moveTo(sx(p[0]), sy(p[1]));
+      });
+      ctx.stroke();
+      ctx.fillStyle = '#22c55e';
+      const last = pts[pts.length - 1];
+      ctx.beginPath(); ctx.arc(sx(last[0]), sy(last[1]), 4, 0, 7); ctx.fill();
+    }
+    function drawMem(nodes, edges) {
+      const c=document.getElementById('cMem'), ctx=c.getContext('2d');
+      ctx.fillStyle='#0b1220'; ctx.fillRect(0,0,c.width,c.height);
+      const pos={};
+      (nodes||[]).forEach((n,i)=>pos[n.id]={x:20+(i%8)*45,y:20+Math.floor(i/8)*35});
+      (edges||[]).forEach(e=>{const a=pos[e.source],b=pos[e.target]; if(!a||!b)return; ctx.strokeStyle='rgba(59,130,246,.6)'; ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();});
+      (nodes||[]).forEach(n=>{const p=pos[n.id]; if(!p)return; ctx.fillStyle=n.reward>0?'#22c55e':'#64748b'; ctx.beginPath(); ctx.arc(p.x,p.y,4,0,7); ctx.fill();});
+    }
+    function render(d) {
+      document.getElementById('mStep').textContent = d.step||0;
+      document.getElementById('mReward').textContent = (d.reward||0).toFixed(3);
+      document.getElementById('mTotal').textContent = (d.total_reward||0).toFixed(2);
+      document.getElementById('mUnc').textContent = (d.uncertainty||0).toFixed(3);
+      document.getElementById('mDrift').textContent = (d.drift||0).toFixed(3);
+      document.getElementById('mEnt').textContent = (d.entropy||0).toFixed(3);
+      document.getElementById('mRoll').textContent = d.rollbacks||0;
+      document.getElementById('mViol').textContent = d.violations||0;
+      const modeKey = (d.mode||'run').toLowerCase();
+      const tag = document.getElementById('modeTag');
+      tag.textContent = zhMode(modeKey);
+      tag.style.color = MODE_COLOR[modeKey] || '#22c55e';
+      drawLine('cReward', d.reward_history, '#22c55e');
+      drawLine('cLoss', d.loss_history, '#f97316');
+      drawLine('cEnt', d.entropy_history, '#a855f7');
+      drawLatent(d.latent_trajectory);
+      drawMem(d.memory_nodes, d.memory_edges);
+      document.getElementById('trace').innerHTML = (d.planner_trace||[]).slice().reverse().map(p=>
+        `第${p.step}步 · 动作=${zhAction(p.action)} · 置信度=${(p.confidence||0).toFixed(2)} · 来源=${zhSource(p.source)} · 想象回报=${(p.imagined_return||0).toFixed(2)}`
+      ).join('<br>');
+    }
+
+    let wsConnected = false;
+    let pollTimer = null;
+
+    async function pollState() {
+      try {
+        const res = await fetch(API + "/state", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        render(await res.json());
+        if (!wsConnected) {
+          document.getElementById("wsDot").className = "dot ok";
+          document.getElementById("wsText").textContent = "HTTP 轮询已连接（WebSocket 不可用）";
+        }
+      } catch (e) {
+        document.getElementById("wsDot").className = "dot bad";
+        document.getElementById("wsText").textContent = "无法连接后端 " + API + " — 请先运行 python main.py";
+      }
+    }
+
+    function startPolling() {
+      if (pollTimer) return;
+      pollTimer = setInterval(pollState, 500);
+      pollState();
+    }
+
+    function connectWs() {
+      const ws = new WebSocket(WS_URL);
+      ws.onopen = () => {
+        wsConnected = true;
+        document.getElementById("wsDot").className = "dot ok";
+        document.getElementById("wsText").textContent = "实时通道已连接";
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      };
+      ws.onclose = () => {
+        wsConnected = false;
+        document.getElementById("wsDot").className = "dot bad";
+        document.getElementById("wsText").textContent = "实时通道断开，HTTP 轮询兜底中…";
+        startPolling();
+        setTimeout(connectWs, 3000);
+      };
+      ws.onerror = () => { ws.close(); };
+      ws.onmessage = ev => { try { render(JSON.parse(ev.data)); } catch(e){} };
+    }
+    // 页面加载后立即轮询，避免一直停在「连接中…」
+    startPolling();
+    connectWs();
+  </script>
+</body>
+</html>
